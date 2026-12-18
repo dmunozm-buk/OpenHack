@@ -207,18 +207,17 @@ Project code is read, not executed. Required source excerpts and paths are sent 
 
 ## Updating
 
-OpenHack checks GitHub for a newer release a few times a day. When there is one, the dashboard shows a notice with an **Update** button, and Settings → Workspace has the same button. From a terminal:
+OpenHack does not check for new versions or install updates automatically. The dashboard and CLI do not offer a version check.
+
+To update an installed copy, run the installer again when you choose:
 
 ```sh
-openhack update          # download, check and install the newest release
-openhack update check    # only say whether there is one
+curl -fsSL https://install.openhack.com | sh
 ```
 
-An update downloads the release for your system from GitHub, checks it against its published SHA-256 and OpenHack's signature, confirms the new executable runs, and replaces the installed one. A running background dashboard restarts on the new version. Scan data stays in your workspace. An update is refused while a scan or pentest is running.
+The installer downloads a release only when you run it. Restart a running dashboard after installation. Scan data stays in your workspace.
 
-The check asks GitHub for the latest release and sends nothing about you or your work. Turn it off in Settings, with `openhack config set updateCheck off`, or with `OPENHACK_NO_UPDATE_CHECK=1`; you can still update by hand.
-
-Version 2.0.0 has no updater. Run the installer again once to get one: `curl -fsSL https://install.openhack.com | sh`. A copy run from source is updated with git, and Windows downloads are replaced by hand.
+A copy run from source is updated with git. Windows downloads are replaced by hand.
 
 ## Anonymous install and update event
 

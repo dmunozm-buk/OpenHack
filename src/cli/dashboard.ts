@@ -11,7 +11,6 @@ import { startDashboard } from "../server";
 import { standalone } from "../server/embedded";
 import { openBrowser } from "./browser";
 import { safe } from "./display";
-import { Updater } from "../core/updates";
 import { reportVersion } from "../core/telemetry";
 
 const runtimeSchema = z.object({
@@ -153,22 +152,10 @@ export async function runDashboard(workspace: LocalWorkspace, port: number, noOp
     return stopping;
   };
   const onSignal = () => { void stop().catch(() => console.error("OpenHack could not finish shutting down cleanly.")); };
-  // After an update the executable on disk is the new version: stop, then start it on the same port.
-  const restart = async () => {
-    await stop();
-    const child = await launchDetached(workspace.home, port);
-    child.unref();
-    // Nothing should keep this process alive once the server has stopped; leave if something does.
-    setTimeout(() => process.exit(0), 500).unref();
-  };
-  const updater = new Updater({
-    home: workspace.home, afterInstall: restart,
-    automatic: async () => process.env.OPENHACK_NO_UPDATE_CHECK !== "1" && (await workspace.getConfiguration()).updateCheck !== false,
-  });
   await privateDirectory(workspace.home);
   try {
     await withRuntimeLock(workspace.home, port, async () => {
-      server = startDashboard({ workspace, port, updater, lifecycle: { home: workspace.home, instanceId: runtime.instanceId, token: runtime.token, activeScans: () => workspace.activeScanCount, shutdown: stop } });
+      server = startDashboard({ workspace, port, lifecycle: { home: workspace.home, instanceId: runtime.instanceId, token: runtime.token, activeScans: () => workspace.activeScanCount, shutdown: stop } });
       try { await atomicJson(runtimePath(workspace.home, port), runtime); }
       catch (error) {
         try { await workspace.shutdown(); } finally { await server.stop(true); }

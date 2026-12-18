@@ -223,6 +223,8 @@ export class LocalWorkspace {
     const reasoning = reasoningEfforts.find(value => value === process.env.OPENAI_REASONING_EFFORT);
     if (!persisted || typeof persisted !== "object" || Array.isArray(persisted)) throw new Error(invalidSettings(this.home));
     const raw: Record<string, unknown> = {...persisted};
+    // Retired setting: older workspaces must load without a warning or a version check.
+    delete raw.updateCheck;
     // An early build had one custom endpoint: a `custom` block, provider `custom`, and its model under `custom`.
     const legacyCustom = raw.custom as { name?: string; baseUrl?: string; api?: string; auth?: string; header?: string } | undefined;
     delete raw.custom;
