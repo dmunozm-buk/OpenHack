@@ -166,15 +166,17 @@ abstract class SubscriptionClient implements AgentClient {
 }
 
 export class CodexClient extends SubscriptionClient {
-  constructor(model: string, reasoning?: ReasoningEffort, options: SubscriptionOptions = {}) {
+  constructor(model: string, reasoning?: ReasoningEffort, options: SubscriptionOptions & {daybreak?: boolean} = {}) {
     super(model, reasoning, options);
+    this.daybreak = options.daybreak === true;
     if (reasoning && !["low", "medium", "high", "xhigh"].includes(reasoning)) throw new Error("Codex reasoning must be low, medium, high, or xhigh.");
   }
+  private readonly daybreak: boolean;
   protected provider = "codex" as const;
   protected args(schemaFile: string, _schema: string, instructionsFile: string, readiness: SubscriptionReadiness): string[] {
     return ["--no-daemon", "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", ...(this.model === "default" ? [] : ["--model", this.model]), "--output-schema", schemaFile, "--json", "--color", "never",
       ...codexDisabledFeatures.flatMap(feature => ["--disable", feature]),
-      ...["model_provider=\"openai\"", ...(readiness.authentication === "chatgpt" ? ["forced_login_method=\"chatgpt\""] : []), "approval_policy=\"never\"", "web_search=\"disabled\"", "project_doc_max_bytes=0", "mcp_servers={}", "notify=[]", `model_instructions_file=${JSON.stringify(instructionsFile)}`, ...(this.reasoning ? [`model_reasoning_effort=${JSON.stringify(this.reasoning)}`] : [])].flatMap(setting => ["--config", setting]), "-"];
+      ...["model_provider=\"openai\"", ...(readiness.authentication === "chatgpt" ? ["forced_login_method=\"chatgpt\""] : []), ...(this.daybreak ? ["daybreak=true"] : []), "approval_policy=\"never\"", "web_search=\"disabled\"", "project_doc_max_bytes=0", "mcp_servers={}", "notify=[]", `model_instructions_file=${JSON.stringify(instructionsFile)}`, ...(this.reasoning ? [`model_reasoning_effort=${JSON.stringify(this.reasoning)}`] : [])].flatMap(setting => ["--config", setting]), "-"];
   }
 }
 export class ClaudeCodeClient extends SubscriptionClient {

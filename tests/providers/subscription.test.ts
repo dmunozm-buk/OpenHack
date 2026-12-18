@@ -92,6 +92,24 @@ describe("subscription CLI adapter", () => {
     expect(scans[0]!.args).toContain("shell_tool"); expect(scans[0]!.cwd).toContain("openhack-subscription-");
     expect(await stat(scans[0]!.cwd).catch(() => null)).toBeNull(); expect(usages).toEqual([[13, 7, 2], [13, 7, 2]]);
   });
+  test("Codex passes Daybreak to every isolated request only when enabled", async () => {
+    const enabledRequests: CliRequest[] = [];
+    const enabled = new CodexClient("gpt-6-sol", undefined, {daybreak: true, runner: runner([
+      codexOutput(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 1}}])),
+      codexOutput(envelope({summary: "Checked"})),
+    ], "codex", enabledRequests)});
+    await enabled.run(options());
+    for (const request of enabledRequests.filter(item => !item.args.includes("status"))) {
+      expect(request.args).toContain("--ignore-user-config");
+      expect(request.args).toContain("daybreak=true");
+      expect(request.args).toContain("--model");
+      expect(request.args).toContain("gpt-6-sol");
+    }
+
+    const defaultRequests: CliRequest[] = [];
+    await new CodexClient("gpt-6-sol", undefined, {runner: runner([codexOutput(envelope({summary: "Checked"}))], "codex", defaultRequests)}).run(options());
+    expect(defaultRequests.find(item => !item.args.includes("status"))!.args).not.toContain("daybreak=true");
+  });
   test("subscription providers support a single bounded pass without source requests", async () => {
     const requests: CliRequest[] = []; let tools = 0, finish = "";
     const client = new CodexClient("test", undefined, {runner: runner([codexOutput(envelope({summary: "Checked"}))], "codex", requests)});

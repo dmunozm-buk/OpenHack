@@ -430,7 +430,7 @@ export class LocalWorkspace {
       if (await store.isRunning(id)) throw new Error("This scan is running in another process.");
       if (report.state === "complete") throw new Error("This scan is already complete. Start a new scan to review changes.");
       if (!report.execution || report.execution.planVersion !== 2) throw new Error("This scan has no resumable checkpoint. Start a new scan.");
-      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
+      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, codexDaybreak: report.execution.codexDaybreak ?? false, steps: valid.steps ?? report.execution.steps});
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));

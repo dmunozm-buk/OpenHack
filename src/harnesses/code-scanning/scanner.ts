@@ -109,8 +109,8 @@ export class ScanControl {
     signal.throwIfAborted();
   }
 }
-export function initializeExecution(report: Report, options: { workers?: number; steps: number; context?: string; reasoning?: ReasoningEffort }) {
-  report.execution ??= { version: 1, workers: options.workers ?? 4, steps: options.steps, context: options.context ?? "", reasoning: options.reasoning,
+export function initializeExecution(report: Report, options: { workers?: number; steps: number; context?: string; reasoning?: ReasoningEffort; codexDaybreak?: boolean }) {
+  report.execution ??= { version: 1, workers: options.workers ?? 4, steps: options.steps, context: options.context ?? "", reasoning: options.reasoning, codexDaybreak: options.codexDaybreak,
     paused: false, elapsed: 0, cached: 0, tasks: [], events: [], planVersion: 2 };
   return report.execution;
 }

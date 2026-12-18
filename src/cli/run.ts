@@ -136,7 +136,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     if (positionals[1] === "set") {
       const key = requireArg(2,"setting name"), raw = requireArg(3,"setting value");
       const flag = /^(on|true|yes)$/i.test(raw) ? true : /^(off|false|no)$/i.test(raw) ? false : raw;
-      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : ["telemetry","updateCheck"].includes(key) ? flag : raw;
+      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : ["telemetry","updateCheck","codexDaybreak"].includes(key) ? flag : raw;
       const patch = settingsPatchSchema.parse({[key]:value});
       await workspace.updateSettings(patch);
     } else if (positionals[1]) throw new Error("Use openhack config or openhack config set <key> <value>.");

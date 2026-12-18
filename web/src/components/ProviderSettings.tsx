@@ -12,6 +12,7 @@ import {
 } from "../../../src/shared/providers";
 import { Button } from "./controls/Button";
 import { Select } from "./controls/Select";
+import { Checkbox } from "./controls/Checkbox";
 import { ProviderCredentials } from "./ProviderCredentials";
 import { CustomEndpointDialog } from "./CustomEndpointSettings";
 import { BrandMark, ProviderIcon } from "./provider-icons";
@@ -65,6 +66,7 @@ export function ProviderSettings({
   onDefault,
   onModel,
   onReasoning,
+  onDaybreak,
   onMetadata,
 }: {
   settings: SettingsView;
@@ -74,6 +76,7 @@ export function ProviderSettings({
   onModel: (ref: ProviderRef, model: string) => void;
   /** Reasoning effort for the default model; "" is the model's own default. */
   onReasoning?: (effort: string) => void;
+  onDaybreak?: (enabled: boolean) => void;
   onMetadata: (settings: SettingsView) => void;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -159,6 +162,15 @@ export function ProviderSettings({
                       options={REASONING_OPTIONS}
                     />
                   </label>
+                )}
+                {ref === "codex" && onDaybreak && (
+                  <div className="settings-row">
+                    <div className="settings-row-text">
+                      <label className="settings-row-title" htmlFor="settings-codex-daybreak">Use Daybreak with Codex</label>
+                      <span className="settings-row-desc">Requires Daybreak access for your Codex login and a supported model. Applies to new scans and chats.</span>
+                    </div>
+                    <Checkbox id="settings-codex-daybreak" checked={settings.codexDaybreak === true} disabled={disabled} onCheckedChange={onDaybreak} />
+                  </div>
                 )}
                 <div className="provider-row-actions">
                   {ready && !isDefault && model && (

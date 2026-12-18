@@ -167,6 +167,10 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
                       setSettings({ ...settings, reasoning: (effort || undefined) as SettingsView["reasoning"] });
                       void save({ reasoning: effort || null });
                     }}
+                    onDaybreak={(codexDaybreak) => {
+                      setSettings({ ...settings, codexDaybreak });
+                      void save({ codexDaybreak });
+                    }}
                     onMetadata={mergeProviderMetadata}
                   />
                 </section>

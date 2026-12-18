@@ -22,7 +22,7 @@ export function createClient(settings: Settings, saved: ApiCredentials = {}): Ag
       if (!credentials.morph) throw new Error("Connect a Morph API key in Settings or set MORPH_API_KEY.");
       return new ChatCompletionsClient(credentials.morph, settings.model, MORPH_BASE_URL, "Morph");
     }
-    case "codex": return new CodexClient(settings.model, settings.reasoning);
+    case "codex": return new CodexClient(settings.model, settings.reasoning, {daybreak: settings.codexDaybreak === true});
     case "claude-code": return new ClaudeCodeClient(settings.model, settings.reasoning);
     default: {
       if (!isCustomRef(settings.provider)) throw new Error("Unknown provider.");

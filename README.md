@@ -107,6 +107,8 @@ openhack config set model gpt-6-sol
 openhack config set reasoning high
 ```
 
+If your Codex login has approved Daybreak access, enable it for new Codex scans and chats in **Settings · Provider · Codex**, or run `openhack config set codexDaybreak on`. OpenHack passes `daybreak=true` to each isolated Codex CLI request. Codex CLI 0.163.0 or later is required. The setting does not grant access; use an approved login and a supported model. Resumed scans keep their original Daybreak choice.
+
 Switching the saved provider chooses its default model. A model supplied for an individual scan applies only to that scan. Resumed scans retain their original provider, model, and configuration.
 
 ## Dashboard

@@ -93,6 +93,26 @@ test("CLI provider defaults use Opus 4.8 and GPT-6-Sol in new scans and settings
   }
 });
 
+test("Codex Daybreak setting is saved with a scan and restored on resume", async () => {
+  const {home, project, create, captured} = await fixture();
+  const workspace = create();
+  await workspace.updateSettings({provider: "codex", codexDaybreak: true});
+  const started = await workspace.startScan({path: project});
+  expect(started.execution?.codexDaybreak).toBe(true);
+  expect(captured[0]?.codexDaybreak).toBe(true);
+  await workspace.waitForScan(started.id);
+  await workspace.updateSettings({codexDaybreak: false});
+  const saved = newReport(project, "gpt-6-sol");
+  saved.provider = "codex";
+  initializeExecution(saved, {steps: 4, codexDaybreak: true});
+  saved.state = "cancelled";
+  await new Store(project, home).save(saved);
+  await workspace.resumeScan(saved.id);
+  expect(captured.at(-1)?.codexDaybreak).toBe(true);
+  await workspace.waitForScan(saved.id);
+  expect((await workspace.getSettings()).codexDaybreak).toBe(false);
+});
+
 test("legacy reports resume with OpenAI and their saved model, without current reasoning leaking in", async () => {
   const { home, project, create, captured } = await fixture();
   const workspace = create();
