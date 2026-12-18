@@ -17,7 +17,6 @@ import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
-import { Checkbox } from "../components/controls/Checkbox";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
@@ -179,7 +178,6 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
 
               {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
               {tab === "workspace" && <WorkspaceTab settings={settings} />}
-              {tab === "workspace" && <TelemetryCard settings={settings} onChange={setSettings} />}
               {tab === "account" && <OpenHackAccountSettings />}
             </div>
           </div>
@@ -321,37 +319,6 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
         </div>
       </section>
     </>
-  );
-}
-
-/** Controls the optional install and update event. */
-function TelemetryCard({ settings, onChange }: { settings: SettingsView; onChange: (next: SettingsView) => void }) {
-  const [saveError, setSaveError] = useState<string | null>(null);
-  async function save(patch: { telemetry?: boolean }) {
-    setSaveError(null);
-    try {
-      const response = await request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
-      onChange(response.settings);
-    } catch (failure) { setSaveError(errorMessage(failure)); }
-  }
-  return (
-    <section className="settings-card">
-      <div className="settings-card-header">
-        <div>
-          <h2>Privacy</h2>
-        </div>
-      </div>
-      <div className="settings-rows">
-        <div className="settings-row">
-          <div className="settings-row-text">
-            <label className="settings-row-title" htmlFor="settings-telemetry">Send an anonymous install and update event</label>
-            <span className="settings-row-desc">One event when OpenHack is installed and one when it is updated: the version, operating system and processor type, with a random ID. Nothing about your code, targets or findings.</span>
-          </div>
-          <Checkbox id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
-        </div>
-      </div>
-      <ErrorBanner message={saveError} />
-    </section>
   );
 }
 

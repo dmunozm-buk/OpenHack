@@ -219,17 +219,7 @@ The installer downloads a release only when you run it. Restart a running dashbo
 
 A copy run from source is updated with git. Windows downloads are replaced by hand.
 
-## Anonymous install and update event
-
-OpenHack sends one event when it is installed and one each time it is updated. That is the only telemetry. An event contains:
-
-- the OpenHack version, and on an update the version it replaced
-- the operating system and processor type (for example `darwin`, `arm64`)
-- a random ID made for this install, stored in `telemetry.json` in your data folder
-
-It does not contain anything about your projects, code, targets, findings, providers, models or how you use OpenHack. The event goes to OpenHack's own server (`telemetry.openhack.com`), not to an analytics company. The server stores the event and the time it arrived. It does not store your IP address or a location.
-
-Turn it off in Settings → Workspace, with `openhack config set telemetry off`, or by setting `OPENHACK_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing is sent in CI or from a copy run from source. Set `OPENHACK_TELEMETRY_DEBUG=1` to print each event as it is sent.
+OpenHack does not send install or update telemetry to its website.
 
 ## Development
 
