@@ -17,6 +17,7 @@ import { readCredentials, effectiveCredentials, saveCredential, removeCredential
 import { LocalChats } from "./chats";
 import { LocalPentests, type PentestModel, type PentestsOptions } from "../harnesses/pentest/pentests";
 import { OpenHackAccount, type AccountOptions } from "./account";
+import { DebugTrace } from "../providers/debug-trace";
 
 /** Sign-in with OpenHack and its pentest mailbox stay hidden until OPENHACK_ACCOUNT=1: the hosted side is not live yet. */
 /** Only a settings file that is not readable JSON stops OpenHack; the message says which file and both ways out. */
@@ -29,6 +30,7 @@ import { atomicJson, dataHome, isMissing, privateDirectory, processLock, readReg
 
 export interface WorkspaceOptions {
   home?: string;
+  debug?: boolean;
   clientFactory?: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   /** Lists a provider's models; tests pass a fake so they never reach a provider. */
   listModels?: typeof listProviderModels;
@@ -44,6 +46,7 @@ interface ActiveScan { report: Report; abort: AbortController; control: ScanCont
 /** Shared local scanner service. Reports persist independently of the dashboard process. */
 export class LocalWorkspace {
   readonly home: string;
+  readonly debugTrace?: DebugTrace;
   private active = new Map<string, ActiveScan>();
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
@@ -63,7 +66,8 @@ export class LocalWorkspace {
 
   constructor(options: WorkspaceOptions = {}) {
     this.home = dataHome(options.home);
-    this.clientFactory = options.clientFactory ?? createClient;
+    if (options.debug) this.debugTrace = new DebugTrace(this.home);
+    this.clientFactory = options.clientFactory ?? ((settings, credentials) => createClient(settings, credentials, {debugTrace: this.debugTrace}));
     this.checkProvider = !options.clientFactory;
     this.modelLister = options.listModels ?? listProviderModels;
     this.checkEndpointKey = options.checkEndpointKey ?? (options.listModels ? undefined : checkEndpointKey);
@@ -491,5 +495,6 @@ export class LocalWorkspace {
     for (const entry of entries) entry.abort.abort(new Error("Scanner shutting down."));
     await Promise.allSettled([...entries.map(entry => entry.done), this.chats.shutdown(), this.pentests.shutdown()]);
     this.account?.shutdown();
+    await this.debugTrace?.close();
   }
 }

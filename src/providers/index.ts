@@ -5,6 +5,7 @@ import { MORPH_BASE_URL, customKeyName, customRef, isCustomRef, customRefId, pro
 import { AnthropicClient } from "./anthropic";
 import { ChatCompletionsClient, endpointRequest } from "./chat-completions";
 import { ClaudeCodeClient, CodexClient, probeSubscriptionLogin } from "./subscription";
+import type { DebugTrace } from "./debug-trace";
 
 export function defaultModel(provider: ProviderId): string {
   if (provider === "openai") return process.env.OPENAI_MODEL || providerDefinitions.openai.defaultModel;
@@ -13,7 +14,7 @@ export function defaultModel(provider: ProviderId): string {
   return providerDefinitions[provider].defaultModel;
 }
 
-export function createClient(settings: Settings, saved: ApiCredentials = {}): AgentClient {
+export function createClient(settings: Settings, saved: ApiCredentials = {}, options: {debugTrace?: DebugTrace} = {}): AgentClient {
   const credentials = effectiveCredentials(saved);
   switch (settings.provider) {
     case "openai": return new OpenAIClient(credentials.openai ?? "", settings.model, undefined, undefined, settings.reasoning);
@@ -22,8 +23,8 @@ export function createClient(settings: Settings, saved: ApiCredentials = {}): Ag
       if (!credentials.morph) throw new Error("Connect a Morph API key in Settings or set MORPH_API_KEY.");
       return new ChatCompletionsClient(credentials.morph, settings.model, MORPH_BASE_URL, "Morph");
     }
-    case "codex": return new CodexClient(settings.model, settings.reasoning, {daybreak: settings.codexDaybreak === true});
-    case "claude-code": return new ClaudeCodeClient(settings.model, settings.reasoning);
+    case "codex": return new CodexClient(settings.model, settings.reasoning, {daybreak: settings.codexDaybreak === true, debugTrace: options.debugTrace});
+    case "claude-code": return new ClaudeCodeClient(settings.model, settings.reasoning, {debugTrace: options.debugTrace});
     default: {
       if (!isCustomRef(settings.provider)) throw new Error("Unknown provider.");
       const endpoint = (settings.customEndpoints ?? []).find(e => e.id === customRefId(settings.provider));

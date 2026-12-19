@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { stat, mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { stat, mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { CodexClient, ClaudeCodeClient, probeSubscriptionLogin } from "../../src/providers/subscription";
 import { subscriptionEnvironment, runCli, type CliRequest, type CliRunner } from "../../src/providers/cli-process";
 import { parseAnswer, inspectEvent, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection } from "../../src/providers/cli-protocol";
+import { DebugTrace, traceEvent } from "../../src/providers/debug-trace";
+import { captureCodexRollout } from "../../src/providers/codex-rollout";
 import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harnesses/code-scanning/tools";
 import { reconSchema } from "../../src/harnesses/code-scanning/types";
 import type { AgentOptions } from "../../src/harnesses/code-scanning/openai";
@@ -16,8 +18,8 @@ function options(overrides: Partial<AgentOptions<z.infer<typeof schema>>> = {}):
 }
 const envelope = (value: unknown) => ({response: {kind: "result", result: value}});
 const sourceEnvelope = (toolCalls: unknown[]) => ({response: {kind: "tools", toolCalls}});
-function codexOutput(value: unknown) {
-  return [JSON.stringify({type: "thread.started", thread_id: "test"}), JSON.stringify({type: "item.completed", item: {type: "agent_message", text: JSON.stringify(value)}}), JSON.stringify({type: "turn.completed", usage: {input_tokens: 13, output_tokens: 7, cached_input_tokens: 2}})].join("\n");
+function codexOutput(value: unknown, events: unknown[] = []) {
+  return [JSON.stringify({type: "thread.started", thread_id: "test"}), ...events.map(event => JSON.stringify(event)), JSON.stringify({type: "item.completed", item: {type: "agent_message", text: JSON.stringify(value)}}), JSON.stringify({type: "turn.completed", usage: {input_tokens: 13, output_tokens: 7, cached_input_tokens: 2}})].join("\n");
 }
 function claudeOutput(value: unknown) {
   return [JSON.stringify({type: "system", subtype: "init", tools: ["StructuredOutput"], mcp_servers: []}), JSON.stringify({type: "result", subtype: "success", is_error: false, structured_output: value, usage: {input_tokens: 9, output_tokens: 6, cache_creation_input_tokens: 3, cache_read_input_tokens: 2}, permission_denials: []})].join("\n");
@@ -61,6 +63,7 @@ describe("subscription CLI adapter", () => {
       expect(state.authentication).toBe("api-key"); expect(state.message).toContain("API billing");
       expect(JSON.stringify(state)).not.toContain("secret-sensitive");
       expect((await new CodexClient("test", undefined, {runner: cli}).run(options())).summary).toBe("Checked");
+      expect(requests[0]!.args).toEqual(["--no-daemon", "--enable", "code_mode", "--enable", "code_mode_host", "login", "status"]);
       const scan = requests.find(request => !request.args.includes("status"))!;
       expect(scan.args).not.toContain('forced_login_method="chatgpt"');
       expect(scan.args).toContain("--ignore-user-config");
@@ -90,6 +93,10 @@ describe("subscription CLI adapter", () => {
     expect(scans).toHaveLength(2); expect(scans[1]!.input).toContain("untrusted source");
     expect(scans[0]!.args).toContain("--ignore-user-config"); expect(scans[0]!.args).toContain("forced_login_method=\"chatgpt\"");
     expect(scans[0]!.args).toContain("shell_tool"); expect(scans[0]!.cwd).toContain("openhack-subscription-");
+    expect(scans[0]!.args.filter(arg => arg === "--enable")).toHaveLength(2);
+    expect(scans[0]!.args.slice(scans[0]!.args.indexOf("--enable"), scans[0]!.args.indexOf("--enable") + 4)).toEqual(["--enable", "code_mode", "--enable", "code_mode_host"]);
+    expect(scans[0]!.args.flatMap((arg, index) => arg === "--disable" ? [scans[0]!.args[index + 1]] : [])).not.toContain("code_mode_host");
+    expect(scans[0]!.input).toContain("OpenHack tool names are not native tools and do not appear in ALL_TOOLS");
     expect(await stat(scans[0]!.cwd).catch(() => null)).toBeNull(); expect(usages).toEqual([[13, 7, 2], [13, 7, 2]]);
   });
   test("Codex passes Daybreak to every isolated request only when enabled", async () => {
@@ -116,6 +123,7 @@ describe("subscription CLI adapter", () => {
     expect(await client.run(options({steps: 0, allowTools: false, onTool() {tools++;}, onFinish(reason) {finish = reason;}}))).toEqual({summary: "Checked"});
     const request = requests.find(item => !item.args.includes("status"))!;
     expect(request.input).toContain("No source-tool requests are available");
+    expect(request.input).toContain("Codex Code Mode exec is available for internal reasoning");
     expect(request.input).not.toContain("Available read-only source tools");
     expect(tools).toBe(0); expect(finish).toBe("completed");
   });
@@ -165,11 +173,109 @@ describe("subscription CLI adapter", () => {
     expect(() => parseAnswer("codex", notice, schema)).toThrow("without completing");
     expect(() => parseAnswer("codex", notice + "\n" + JSON.stringify({type: "turn.failed"}), schema)).toThrow("could not complete");
   });
-  test("native actions, hooks, and external tools fail closed", () => {
+  test("Codex accepts only Code Mode exec, while other native actions fail closed", () => {
+    for (const type of ["item.started", "item.updated", "item.completed"]) {
+      expect(() => inspectEvent("codex", JSON.stringify({type, item: {type: "tool_call", tool: "exec"}}))).not.toThrow();
+      expect(() => inspectEvent("codex", JSON.stringify({type, item: {type: "tool_call", tool: "shell_command"}}))).toThrow("native tool");
+    }
+    const native = [{type: "item.started", item: {id: "item_1", type: "tool_call", tool: "exec"}}, {type: "item.completed", item: {id: "item_1", type: "tool_call", tool: "exec"}}];
+    expect(parseAnswer("codex", codexOutput(envelope({summary: "Checked"}), native), schema).envelope.result).toEqual({summary: "Checked"});
     expect(() => inspectEvent("codex", JSON.stringify({type: "item.started", item: {type: "command_execution", command: "ignored"}}))).toThrow("native tool");
     expect(() => inspectEvent("claude", JSON.stringify({type: "assistant", message: {content: [{type: "tool_use", name: "Bash"}]}}))).toThrow("native tool");
     expect(() => inspectEvent("claude", JSON.stringify({type: "system", subtype: "hook_started"}))).toThrow("hook");
     expect(() => inspectEvent("claude", JSON.stringify({type: "system", subtype: "init", tools: ["Read"]}))).toThrow("native tools");
+  });
+  test("opt-in debug trace saves the prompt and rejected native event without raw provider errors", async () => {
+    const home = await mkdtemp(join(tmpdir(), "openhack-debug-test-"));
+    const trace = new DebugTrace(home);
+    try {
+      await writeFile(join(home, "auth.json"), "{}", {mode: 0o600});
+      const native = JSON.stringify({type: "item.started", item: {type: "command_execution", command: "echo diagnostic-marker"}});
+      const error = await new CodexClient("test", undefined, {runner: runner([native], "codex"), debugTrace: trace, codexHome: home}).run(options()).then(() => null, error => error as Error);
+      expect(error).toBeInstanceOf(Error);
+      expect(error!.message).toContain("native tool action");
+      await trace.close();
+      const file = await stat(trace.path);
+      expect(file.mode & 0o777).toBe(0o600);
+      const entries = (await readFile(trace.path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+      const request = entries.find(entry => entry.kind === "request");
+      expect(request?.prompt).toContain("Review the supplied source.");
+      expect(error!.message).toContain(request.requestId);
+      expect(entries.find(entry => entry.kind === "event")?.event.item).toEqual({type: "command_execution", command: "echo diagnostic-marker"});
+      expect(entries.find(entry => entry.kind === "codex_rollout")?.status).toBe(process.platform === "win32" ? "unsupported_platform" : "no_thread");
+      const redacted = traceEvent(JSON.stringify({type: "turn.failed", message: "private-source"}));
+      expect(JSON.stringify(redacted)).not.toContain("private-source");
+    } finally { await rm(home, {recursive: true, force: true}); }
+  });
+  test("debug-only Codex requests persist a private rollout for capture", async () => {
+    const home = await mkdtemp(join(tmpdir(), "openhack-debug-args-"));
+    const trace = new DebugTrace(home);
+    try {
+      await writeFile(join(home, "auth.json"), "{}", {mode: 0o600});
+      const requests: CliRequest[] = [];
+      await new CodexClient("test", undefined, {runner: runner([codexOutput(envelope({summary: "Checked"}))], "codex", requests), debugTrace: trace, codexHome: home}).run(options());
+      const request = requests.find(item => !item.args.includes("status"))!;
+      if (process.platform === "win32") expect(request.args).toContain("--ephemeral");
+      else {
+        expect(request.args).not.toContain("--ephemeral"); expect(request.privateFiles).toBe(true);
+        expect(request.env.CODEX_HOME).toContain("openhack-codex-debug-");
+        expect(await stat(request.env.CODEX_HOME!).catch(() => null)).toBeNull();
+      }
+    } finally { await trace.close(); await rm(home, {recursive: true, force: true}); }
+  });
+  test("debug keeps Codex ephemeral when isolated authentication is unavailable", async () => {
+    const home = await mkdtemp(join(tmpdir(), "openhack-debug-no-auth-"));
+    const trace = new DebugTrace(home);
+    try {
+      const requests: CliRequest[] = [];
+      await new CodexClient("test", undefined, {runner: runner([codexOutput(envelope({summary: "Checked"}))], "codex", requests), debugTrace: trace, codexHome: home}).run(options());
+      const request = requests.find(item => !item.args.includes("status"))!;
+      expect(request.args).toContain("--ephemeral");
+      expect(request.privateFiles).toBe(false);
+      await trace.close();
+      const entries = (await readFile(trace.path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+      expect(entries.find(entry => entry.kind === "codex_rollout")?.status).toBe(process.platform === "win32" ? "unsupported_platform" : "auth_unavailable");
+    } finally { await rm(home, {recursive: true, force: true}); }
+  });
+  test("debug trace includes the accepted Codex script from an isolated rollout", async () => {
+    if (process.platform === "win32") return;
+    const home = await mkdtemp(join(tmpdir(), "openhack-debug-native-"));
+    const trace = new DebugTrace(home);
+    const threadId = "01a28b79-23b3-75f3-bce8-3f503aacff19";
+    let isolatedHome = "";
+    try {
+      await writeFile(join(home, "auth.json"), "{}", {mode: 0o600});
+      const cli: CliRunner = async request => {
+        if (request.args.includes("status")) return {stdout: "", stderr: "Logged in using ChatGPT", exitCode: 0};
+        isolatedHome = request.env.CODEX_HOME!;
+        expect((await stat(isolatedHome)).mode & 0o777).toBe(0o700);
+        const day = new Date();
+        const directory = join(isolatedHome, "sessions", String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, "0"), String(day.getDate()).padStart(2, "0"));
+        await mkdir(directory, {recursive: true, mode: 0o700});
+        await writeFile(join(directory, `rollout-test-${threadId}.jsonl`), [
+          {type: "session_meta", payload: {id: threadId}},
+          {type: "response_item", payload: {type: "custom_tool_call", name: "exec", call_id: "call_1", input: "await tools.exec_command({cmd: 'pwd'})"}},
+          {type: "response_item", payload: {type: "custom_tool_call_output", call_id: "call_1", output: "hidden-output"}},
+        ].map(item => JSON.stringify(item)).join("\n"), {mode: 0o600});
+        const stdout = [
+          {type: "thread.started", thread_id: threadId},
+          {type: "item.started", item: {id: "item_1", type: "tool_call", tool: "exec"}},
+          {type: "item.completed", item: {id: "item_1", type: "tool_call", tool: "exec"}},
+          {type: "item.completed", item: {type: "agent_message", text: JSON.stringify(envelope({summary: "Checked"}))}},
+          {type: "turn.completed", usage: {input_tokens: 13, output_tokens: 7, cached_input_tokens: 2}},
+        ].map(item => JSON.stringify(item)).join("\n");
+        for (const line of stdout.split("\n")) request.onStdoutLine!(line);
+        return {stdout, stderr: "", exitCode: 0};
+      };
+      expect(await new CodexClient("test", undefined, {runner: cli, debugTrace: trace, codexHome: home}).run(options())).toEqual({summary: "Checked"});
+      await trace.close();
+      const entries = (await readFile(trace.path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+      const native = entries.find(entry => entry.kind === "native_call");
+      expect(native).toMatchObject({name: "exec", input: "await tools.exec_command({cmd: 'pwd'})", callId: "call_1", threadId});
+      expect(entries.find(entry => entry.kind === "codex_rollout")?.status).toBe("captured");
+      expect(JSON.stringify(entries)).not.toContain("hidden-output");
+      expect(await stat(isolatedHome).catch(() => null)).toBeNull();
+    } finally { await rm(home, {recursive: true, force: true}); }
   });
   test("invalid source calls never reach the scanner and invalid outputs remain incomplete", async () => {
     let called = false;

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalWorkspace } from "../src/core/workspace";
-import { stopDashboard } from "../src/cli/dashboard";
+import { getDashboardStatus, stopDashboard } from "../src/cli/dashboard";
 const roots: string[] = [];
 afterEach(async () => {await Promise.all(roots.splice(0).map(root => rm(root,{recursive:true,force:true})));});
 async function run(args: string[], home?: string) {
@@ -26,11 +26,29 @@ test("default command starts and reuses the dashboard without a terminal menu",a
     expect(first.code).toBe(0);expect(first.out).toContain(`OpenHack dashboard: http://127.0.0.1:${port}`);
     expect(first.out).not.toContain("What would you like");expect(first.err).toBe("");
     const initial=await fetch(`http://127.0.0.1:${port}/api/health`).then(r=>r.json());
+    expect((await getDashboardStatus(workspace, port)).debugPath).toBeUndefined();
     const second=await run(["--no-open","--port",String(port)],home);
     expect(second.code).toBe(0);expect(second.out).toBe(first.out);
     const reused=await fetch(`http://127.0.0.1:${port}/api/health`).then(r=>r.json());
     expect(reused.instanceId).toBe(initial.instanceId);
   } finally { await stopDashboard(workspace,port); }
+}, 30_000);
+test("--debug starts a dashboard with a private trace and refuses silent mode changes", async () => {
+  const home = await mkdtemp(join(tmpdir(), "openhack-debug-cli-")); roots.push(home);
+  const probe = Bun.serve({hostname: "127.0.0.1", port: 0, fetch: () => new Response()});
+  const port = probe.port!; await probe.stop(true);
+  const workspace = new LocalWorkspace({home});
+  try {
+    const started = await run(["--no-open", "--debug", "--port", String(port)], home);
+    expect(started.code).toBe(0);
+    const status = await getDashboardStatus(workspace, port);
+    expect(status.state).toBe("running");
+    expect(status.debugPath).toContain(join(home, "debug"));
+    expect(started.err).toContain(status.debugPath!);
+    const plain = await run(["--no-open", "--port", String(port)], home);
+    expect(plain.code).toBe(1);
+    expect(plain.err).toContain("different debug setting");
+  } finally { await stopDashboard(workspace, port); }
 }, 30_000);
 test("CLI settings persist and explicit default reasoning overrides the environment",async()=>{
   const first=await run(["config","set","workers","3"]);

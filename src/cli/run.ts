@@ -25,7 +25,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   validateCli(positionals, values);
   const command = commandName(positionals[0]);
   if (command === "version") return console.log(version);
-  const workspace = injectedWorkspace ?? new LocalWorkspace({home: values.home});
+  const workspace = injectedWorkspace ?? new LocalWorkspace({home: values.home, debug: values.debug});
   const json = (value: unknown) => console.log(JSON.stringify(value, null, 2));
   const requireArg = (index: number, description: string) => {
     const value = positionals[index]; if (value === undefined) throw new Error(`Missing ${description}. Use openhack --help.`); return value;
@@ -33,8 +33,9 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   if (command === undefined) {
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
-    const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
+    const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"], debug: values.debug});
     console.log(`OpenHack dashboard: ${dashboard.url}`);
+    if (values.debug && dashboard.debugPath) console.error(`Debug trace: ${dashboard.debugPath}`);
     return;
   }
   if (command === "dashboard") {
@@ -42,8 +43,10 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const action = positionals[1];
     if (action === "start") {
-      const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
-      return console.log(`OpenHack dashboard: ${dashboard.url}`);
+      const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"], debug: values.debug});
+      console.log(`OpenHack dashboard: ${dashboard.url}`);
+      if (values.debug && dashboard.debugPath) console.error(`Debug trace: ${dashboard.debugPath}`);
+      return;
     }
     if (action === "status" || action === "stop") {
       const status = await (action === "stop" ? stopDashboard(workspace, port) : getDashboardStatus(workspace, port));
@@ -52,6 +55,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     return runDashboard(workspace, port, values["no-open"]);
   }
   if (command === "scan" || command === "resume") {
+    if (workspace.debugTrace) console.error(`Debug trace: ${workspace.debugTrace.path}`);
     const threshold = values["fail-on"] ? z.enum(severities).parse(values["fail-on"]) : undefined;
     const options = scanOptions(values);
     const progress = values.json ? undefined : startScanProgress(id => workspace.getScan(id));

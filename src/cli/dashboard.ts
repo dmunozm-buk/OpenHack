@@ -15,6 +15,7 @@ import { safe } from "./display";
 const runtimeSchema = z.object({
   version: z.literal(1), home: z.string(), port: z.number().int(), pid: z.number().int().positive(),
   instanceId: z.string().uuid(), token: z.string().regex(/^[a-f0-9]{64}$/),
+  debug: z.boolean().optional(), debugPath: z.string().optional(),
 }).strict();
 type Runtime = z.infer<typeof runtimeSchema>;
 const healthSchema = z.object({ app: z.literal("openhack"), home: z.string(), instanceId: z.string().optional(), activeScans: z.number().int().nonnegative().optional() });
@@ -24,6 +25,7 @@ export interface DashboardStatus {
   url: string;
   activeScans: number;
   detail?: string;
+  debugPath?: string;
 }
 
 function checkedPort(port: number): number { return z.number().int().min(1).max(65535).parse(port); }
@@ -89,7 +91,7 @@ export async function getDashboardStatus(workspace: Pick<LocalWorkspace, "home">
   if (!current || current.home !== workspace.home) return { state: "occupied", url, activeScans: 0, detail: "This port belongs to another service or another OpenHack data directory." };
   const runtime = await readRuntime(workspace.home, port);
   const activeScans = current.activeScans ?? 0;
-  if (runtime && runtime.instanceId === current.instanceId && processAlive(runtime.pid)) return { state: "running", url, activeScans };
+  if (runtime && runtime.instanceId === current.instanceId && processAlive(runtime.pid)) return { state: "running", url, activeScans, ...(runtime.debugPath ? {debugPath: runtime.debugPath} : {}) };
   return { state: "unmanaged", url, activeScans, detail: "This dashboard was started without local lifecycle controls. Stop it in its original terminal." };
 }
 
@@ -132,7 +134,7 @@ export async function stopDashboard(workspace: Pick<LocalWorkspace, "home">, por
 /** Foreground runner shared by explicit dashboard commands and detached launches. */
 export async function runDashboard(workspace: LocalWorkspace, port: number, noOpen = false): Promise<Bun.Server<void> | undefined> {
   const url = dashboardUrl(port);
-  const runtime: Runtime = { version: 1, home: workspace.home, port, pid: process.pid, instanceId: crypto.randomUUID(), token: randomBytes(32).toString("hex") };
+  const runtime: Runtime = { version: 1, home: workspace.home, port, pid: process.pid, instanceId: crypto.randomUUID(), token: randomBytes(32).toString("hex"), debug: !!workspace.debugTrace, ...(workspace.debugTrace ? {debugPath: workspace.debugTrace.path} : {}) };
   let server: Bun.Server<void> | undefined;
   let stopping: Promise<void> | undefined;
   const stop = () => {
@@ -165,29 +167,31 @@ export async function runDashboard(workspace: LocalWorkspace, port: number, noOp
   catch (error) {
     const existing = await getDashboardStatus(workspace, port);
     if (existing.state !== "running" && existing.state !== "unmanaged") throw error;
+    if (!!workspace.debugTrace !== !!(await readRuntime(workspace.home, port))?.debug) throw new Error("The dashboard is already running with a different debug setting. Stop it before restarting with --debug changed.");
     console.log(`OpenHack is already running at ${url}`);
     if (!noOpen) await openBrowser(url).catch(() => console.error(`Open ${url} in your browser.`));
     return undefined;
   }
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
-  console.log(`OpenHack dashboard: ${url}\nData: ${safe(workspace.home)}\nPress Ctrl+C to stop.`);
+  console.log(`OpenHack dashboard: ${url}\nData: ${safe(workspace.home)}${workspace.debugTrace ? `\nDebug trace: ${safe(workspace.debugTrace.path)}` : ""}\nPress Ctrl+C to stop.`);
   if (!noOpen) await openBrowser(url).catch(() => console.error(`Open ${url} in your browser.`));
   return server;
 }
 
 /** Starts the same runner in an independent process that survives its launcher. */
-export async function startDashboardBackground(workspace: Pick<LocalWorkspace, "home">, port: number, options: { open?: boolean; entrypoint?: string; startupTimeoutMs?: number } = {}): Promise<DashboardStatus> {
+export async function startDashboardBackground(workspace: Pick<LocalWorkspace, "home">, port: number, options: { open?: boolean; debug?: boolean; entrypoint?: string; startupTimeoutMs?: number } = {}): Promise<DashboardStatus> {
   const startupTimeoutMs = z.number().int().min(100).max(60_000).parse(options.startupTimeoutMs ?? 15_000);
   const current = await getDashboardStatus(workspace, port);
   if (current.state === "running" || current.state === "unmanaged") {
+    if (!!options.debug !== !!(await readRuntime(workspace.home, port))?.debug) throw new Error("The dashboard is already running with a different debug setting. Stop it before restarting with --debug changed.");
     if (options.open !== false) await openDashboard(workspace, port);
     return current;
   }
   if (current.state === "occupied") throw new Error(current.detail);
   const logPath = join(workspace.home, `dashboard-${port}.log`);
   let exited: number | null | undefined;
-  const child = await launchDetached(workspace.home, port, options.entrypoint, code => { exited = code; });
+  const child = await launchDetached(workspace.home, port, options.entrypoint, code => { exited = code; }, options.debug === true);
   child.unref();
   let started: DashboardStatus;
   try {
@@ -208,7 +212,7 @@ export async function startDashboardBackground(workspace: Pick<LocalWorkspace, "
 }
 
 /** Starts `openhack dashboard` for this data folder in its own process group, writing to the dashboard log. */
-async function launchDetached(home: string, port: number, entrypoint?: string, onExit?: (code: number | null) => void): Promise<ChildProcess> {
+async function launchDetached(home: string, port: number, entrypoint?: string, onExit?: (code: number | null) => void, debug = false): Promise<ChildProcess> {
   const script = entrypoint ?? process.argv[1];
   if (!standalone && !script) throw new Error("Could not locate the OpenHack executable. Run openhack dashboard from a terminal.");
   await privateDirectory(home);
@@ -219,7 +223,7 @@ async function launchDetached(home: string, port: number, entrypoint?: string, o
     if (!info.isFile() || info.nlink !== 1) throw new Error("Dashboard logs must be stored in a regular file without hard links.");
     if (process.platform !== "win32") await log.chmod(0o600);
     const launcher = standalone && !entrypoint ? [] : [resolve(script!)];
-    child = spawn(process.execPath, [...launcher, "dashboard", "--port", String(port), "--home", home, "--no-open"], {
+    child = spawn(process.execPath, [...launcher, "dashboard", "--port", String(port), "--home", home, "--no-open", ...(debug ? ["--debug"] : [])], {
       detached: true, stdio: ["ignore", log.fd, log.fd], env: process.env,
     });
     if (onExit) child.once("exit", onExit);

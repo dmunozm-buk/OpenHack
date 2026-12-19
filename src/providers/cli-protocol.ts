@@ -20,16 +20,16 @@ function parsed(line: string): JsonRecord | undefined {
   try { const item = record(JSON.parse(line)); if (!item) throw new Error(); return item; }
   catch { throw new Error("Subscription CLI returned an invalid JSON event."); }
 }
-/** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
+/** Allow Codex Code Mode exec; keep every other native action fail closed. */
 export function inspectEvent(provider: "codex" | "claude", line: string): void {
   const event = parsed(line); if (!event) return;
   if (provider === "codex") {
     if (!["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"].includes(String(event.type))) throw new Error("Codex emitted an unsupported event; the scan was stopped.");
     if (typeof event.type === "string" && event.type.startsWith("item.")) {
       const item = record(event.item);
-      // Error items can be nonfatal startup notices (for example disabled Code Mode).
-      // They execute no tool; turn.failed and missing final results still fail closed.
-      if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error("Codex attempted a native tool action. The scan was stopped.");
+      // Error items can be nonfatal startup notices. Code Mode exec is the
+      // only permitted native action; all other tool kinds remain blocked.
+      if (!item || !(["agent_message", "reasoning", "error"].includes(String(item.type)) || (item.type === "tool_call" && item.tool === "exec"))) throw new Error("Codex attempted a native tool action. The request was stopped.");
     }
     if (["turn.failed", "error"].includes(String(event.type))) throw new Error("Codex could not complete this request. Check subscription access and model availability.");
   } else {

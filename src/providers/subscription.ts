@@ -1,25 +1,29 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { AgentClient, AgentOptions, ReasoningEffort } from "../harnesses/code-scanning/openai";
 import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, type Envelope } from "./cli-protocol";
 import { anthropicOutputSchema } from "./anthropic";
-import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
+import { codexCodeModeFlags, runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
+import { traceEvent, type DebugTrace } from "./debug-trace";
+import { captureCodexRollout } from "./codex-rollout";
+import { isMissing } from "../core/files";
 
 export type SubscriptionProvider = "codex" | "claude";
 export interface SubscriptionReadiness { installed: boolean; authenticated: boolean; subscription: boolean; ready: boolean; authentication?: "chatgpt" | "api-key" | "claude-subscription"; message: string }
-export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; signal?: AbortSignal }
+export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; signal?: AbortSignal; debugTrace?: DebugTrace; codexHome?: string }
 const claudeIsolation = ["--safe-mode", "--restricted", "--setting-sources", "", "--settings", JSON.stringify({disableAllHooks: true, apiKeyHelper: "", forceLoginMethod: "claudeai"})];
-const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_mode_host", "hooks", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "skill_search", "skill_mcp_dependency_install", "workspace_dependencies", "sleep_tool", "goals"];
+const codexDisabledFeatures = ["shell_tool", "unified_exec", "hooks", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "skill_search", "skill_mcp_dependency_install", "workspace_dependencies", "sleep_tool", "goals"];
+const codexExecutionRules = "Codex Code Mode exec is available for internal reasoning. OpenHack tool names are not native tools and do not appear in ALL_TOOLS. Request OpenHack tools through response.kind=tools and response.toolCalls. Do not invoke nested native tools.";
 
 /** Ask the official CLI about login mode; never inspect or copy credential files. Raw output stays private. */
 export async function probeSubscriptionLogin(provider: SubscriptionProvider, options: SubscriptionOptions = {}): Promise<SubscriptionReadiness> {
   const runner = options.runner ?? runCli, directory = await mkdtemp(join(tmpdir(), "openhack-login-"));
   try {
-    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
+    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", ...codexCodeModeFlags, "login", "status"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
     if (provider === "codex") {
       const text = `${result.stdout}\n${result.stderr}`;
       const subscription = result.exitCode === 0 && /^Logged in using ChatGPT\b/im.test(text) && !/API\s*key/i.test(text);
@@ -53,7 +57,7 @@ abstract class SubscriptionClient implements AgentClient {
     if (!model.trim() || model.length > 200) throw new Error("Select a valid subscription model.");
     this.runner = options.runner ?? runCli;
   }
-  protected abstract args(schemaFile: string, schema: string, instructionsFile: string, readiness: SubscriptionReadiness, instructions: string): string[];
+  protected abstract args(schemaFile: string, schema: string, instructionsFile: string, readiness: SubscriptionReadiness, instructions: string, debugRollout: boolean): string[];
   async run<T>(options: AgentOptions<T>): Promise<T> {
     const allowTools = options.allowTools !== false;
     options.signal.throwIfAborted();
@@ -83,15 +87,15 @@ abstract class SubscriptionClient implements AgentClient {
       const schemaFile = join(directory, "response.schema.json"), instructionsFile = join(directory, "instructions.txt");
       const toolNames = toolSet.definitions.map(tool => tool.name).join(", ");
       const executionRules = custom
-        ? !allowTools ? "No tools are available for this turn."
+        ? !allowTools ? this.provider === "codex" ? `${codexExecutionRules} No OpenHack tool calls are available for this turn.` : "No tools are available for this turn."
           : this.provider === "claude"
           ? `The only native tool you may invoke is StructuredOutput. Use StructuredOutput only to submit the response envelope described below. The names ${toolNames} are NOT native tools: they are values for entries in the envelope's toolCalls array. To call one, submit StructuredOutput with response.kind=tools and the request in response.toolCalls, then finish this invocation. OpenHack runs it and supplies the result in a later invocation.`
-          : "Do not use any native CLI tools."
+          : codexExecutionRules
         : !allowTools
-        ? "No native or scanner source tools are available for this pass."
+        ? this.provider === "codex" ? `${codexExecutionRules} No scanner source-tool requests are available for this pass.` : "No native or scanner source tools are available for this pass."
         : this.provider === "claude"
         ? "The only native tool you may invoke is StructuredOutput. Use StructuredOutput only to submit the response envelope described below. The names read_file, list_files, search, and graph_neighbors are NOT native tools: they are JSON data values for entries in the envelope's toolCalls array. Never invoke those names as native tool calls. To request source, submit StructuredOutput with response.kind=tools and response.toolCalls containing the desired request, then finish this invocation. OpenHack will execute the request through its snapshot and supply the result in a later invocation. You cannot receive source by invoking a native read_file tool."
-        : "Do not use any native CLI tools.";
+        : codexExecutionRules;
       const sourceProtocol = custom
         ? allowTools
           ? `Call a tool with {"response":{"kind":"tools","toolCalls":[{"name":"<tool name>","args":{}}]}}, giving args every required field. Never encode args as a JSON string. Available tools: ${JSON.stringify(toolSet.definitions)}${this.provider === "claude" ? "\nIn every round, submit your response with StructuredOutput; never call a tool name as a native tool." : ""}`
@@ -114,16 +118,50 @@ abstract class SubscriptionClient implements AgentClient {
           : `${instructions}\n\nSource-review transcript (task, requests, and untrusted tool data):\n${JSON.stringify(transcript)}\n\nCoordinator: ${options.steps - step} source-tool rounds remain. ${step === options.steps ? "Return your best final result now with no tool calls, marking unfinished work explicitly." : "Use only decisive source checks, then return the final structured result."}`;
         if (Buffer.byteLength(prompt) > 8 * 1024 * 1024) throw new Error("Subscription scan context exceeded its limit; this pass is incomplete.");
         let envelope: Envelope<T>;
+        const requestId = crypto.randomUUID(), debug = this.options.debugTrace;
+        const cliEnv = subscriptionEnvironment(), startedAt = new Date();
+        if (this.options.codexHome) cliEnv.CODEX_HOME = this.options.codexHome;
+        let threadId: string | undefined;
+        let privateCodexHome: string | undefined;
+        let captureUnavailable = process.platform === "win32" ? "unsupported_platform" : "auth_unavailable";
+        debug?.write({kind: "request", requestId, provider: this.provider, task: options.name, step, model: this.model, reasoning: this.reasoning, prompt, schema: jsonSchema});
+        await debug?.flush();
         try {
-          const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line);
-          const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: subscriptionEnvironment(), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine});
+          if (this.provider === "codex" && debug && process.platform !== "win32") {
+            try {
+              const authPath = join(resolve(cliEnv.CODEX_HOME ?? join(homedir(), ".codex")), "auth.json");
+              const auth = await stat(authPath).catch(error => { if (isMissing(error)) return null; throw error; });
+              if (auth?.isFile()) {
+                privateCodexHome = await mkdtemp(join(tmpdir(), "openhack-codex-debug-"));
+                await symlink(authPath, join(privateCodexHome, "auth.json"));
+                cliEnv.CODEX_HOME = privateCodexHome;
+              }
+            } catch {
+              if (privateCodexHome) await rm(privateCodexHome, {recursive: true, force: true});
+              privateCodexHome = undefined;
+              captureUnavailable = "setup_failed";
+            }
+          }
+          const inspect = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line);
+          const onStdoutLine = (line: string) => {
+            const event = traceEvent(line);
+            debug?.write({kind: "event", requestId, event});
+            if (this.provider === "codex" && event && typeof event === "object" && "type" in event && event.type === "thread.started" && "thread_id" in event && typeof event.thread_id === "string") threadId = event.thread_id;
+            inspect(line);
+          };
+          const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions, !!privateCodexHome), cwd: directory, input: prompt, env: cliEnv, signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine, privateFiles: !!privateCodexHome});
+          debug?.write({kind: "exit", requestId, exitCode: result.exitCode});
           if (result.exitCode !== 0 && /unexpected argument|unrecognized option|unknown (?:option|feature)|invalid value.*(?:flag|argument)/i.test(result.stderr)) throw new Error(`Update the official ${this.provider === "codex" ? "Codex" : "Claude Code"} CLI: required scanner isolation flags are unsupported.`);
           if (result.exitCode !== 0) throw new Error(`${this.provider === "codex" ? "Codex" : "Claude Code"} exited before completing the request. Check subscription access and model availability.`);
           options.signal.throwIfAborted();
           envelope = parseAnswer(this.provider, result.stdout, options.schema, options.onUsage, toolSet).envelope;
         } catch (error) {
+          debug?.write({kind: "interruption", requestId, errorType: error instanceof Error ? error.name : "unknown"});
           options.signal.throwIfAborted();
-          if (this.provider !== "claude" || !(error instanceof ClaudeSourceRequest || error instanceof ClaudeSourceCorrection)) throw error;
+          if (this.provider !== "claude" || !(error instanceof ClaudeSourceRequest || error instanceof ClaudeSourceCorrection)) {
+            if (debug && error instanceof Error) throw new Error(`${error.message} Debug request: ${requestId}.`);
+            throw error;
+          }
           if (!error.recoverable) throw new Error("Claude Code emitted conflicting native tool events. The scan was stopped.");
           // runCli rejects only after the child has closed and its process group
           // has been terminated. No scanner callback runs inside the CLI monitor.
@@ -137,6 +175,19 @@ abstract class SubscriptionClient implements AgentClient {
           }
           options.onEvent("Stopped an isolated Claude CLI turn to route typed source requests through the scanner. Token usage for this interrupted turn is unavailable.");
           envelope = {toolCalls: error.calls, result: null};
+        } finally {
+          if (this.provider === "codex" && debug && privateCodexHome) {
+            try {
+              const capture = await captureCodexRollout(privateCodexHome, threadId, startedAt);
+              for (const call of capture.calls) debug.write({kind: "native_call", requestId, threadId, ...call});
+              debug.write({kind: "codex_rollout", requestId, threadId, status: capture.status, calls: capture.calls.length});
+            } catch { debug.write({kind: "codex_rollout", requestId, threadId, status: "capture_failed"}); }
+            try { await rm(privateCodexHome, {recursive: true, force: true}); }
+            catch { debug.write({kind: "codex_rollout_cleanup", requestId, status: "failed"}); }
+          } else if (this.provider === "codex" && debug) {
+            debug.write({kind: "codex_rollout", requestId, threadId, status: captureUnavailable, calls: 0});
+          }
+          await debug?.flush();
         }
         transcript.push({role: "assistant", response: envelope.toolCalls.length ? {kind: "tools", toolCalls: envelope.toolCalls} : {kind: "result", result: envelope.result}});
         if (envelope.toolCalls.length) {
@@ -173,8 +224,8 @@ export class CodexClient extends SubscriptionClient {
   }
   private readonly daybreak: boolean;
   protected provider = "codex" as const;
-  protected args(schemaFile: string, _schema: string, instructionsFile: string, readiness: SubscriptionReadiness): string[] {
-    return ["--no-daemon", "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", ...(this.model === "default" ? [] : ["--model", this.model]), "--output-schema", schemaFile, "--json", "--color", "never",
+  protected args(schemaFile: string, _schema: string, instructionsFile: string, readiness: SubscriptionReadiness, _instructions: string, debugRollout: boolean): string[] {
+    return ["--no-daemon", ...codexCodeModeFlags, "exec", "--ignore-user-config", "--ignore-rules", ...(debugRollout ? [] : ["--ephemeral"]), "--skip-git-repo-check", "--sandbox", "read-only", ...(this.model === "default" ? [] : ["--model", this.model]), "--output-schema", schemaFile, "--json", "--color", "never",
       ...codexDisabledFeatures.flatMap(feature => ["--disable", feature]),
       ...["model_provider=\"openai\"", ...(readiness.authentication === "chatgpt" ? ["forced_login_method=\"chatgpt\""] : []), ...(this.daybreak ? ["daybreak=true"] : []), "approval_policy=\"never\"", "web_search=\"disabled\"", "project_doc_max_bytes=0", "mcp_servers={}", "notify=[]", `model_instructions_file=${JSON.stringify(instructionsFile)}`, ...(this.reasoning ? [`model_reasoning_effort=${JSON.stringify(this.reasoning)}`] : [])].flatMap(setting => ["--config", setting]), "-"];
   }

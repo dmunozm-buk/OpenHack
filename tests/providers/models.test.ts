@@ -74,7 +74,7 @@ test("Codex lists its visible catalog by priority; Claude Code lists the aliases
     return { exitCode: 0, stderr: "", stdout: "  --model <model>   Model for the current session. Use an\n   alias for the latest model (e.g.\n   'fable', 'opus', or 'sonnet') or a model's full name." };
   };
   expect(await listProviderModels("codex", { runner })).toEqual([{ id: "first", label: "First" }, { id: "second", label: "Second" }]);
-  expect(calls[0]!.args).toEqual(["--no-daemon", "debug", "models"]);
+  expect(calls[0]!.args).toEqual(["--no-daemon", "--enable", "code_mode", "--enable", "code_mode_host", "debug", "models"]);
   const empty = await mkdtemp(join(tmpdir(), "openhack-claude-config-"));
   directories.push(empty);
   expect((await listProviderModels("claude-code", { runner, claudeConfigDir: empty })).map(model => model.id)).toEqual(["fable", "opus", "sonnet", "haiku"]);

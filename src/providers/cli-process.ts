@@ -10,9 +10,11 @@ export interface CliRequest {
   signal: AbortSignal;
   timeoutMs?: number;
   onStdoutLine?: (line: string) => void;
+  privateFiles?: boolean;
 }
 export interface CliResult { stdout: string; stderr: string; exitCode: number }
 export type CliRunner = (request: CliRequest) => Promise<CliResult>;
+export const codexCodeModeFlags = ["--enable", "code_mode", "--enable", "code_mode_host"] as const;
 
 /** Pass only OS/runtime locations. API credentials, endpoint overrides, preload hooks, and nesting flags stay out. */
 export function subscriptionEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -41,9 +43,14 @@ export function withInstallDirectories(path: string | undefined, source: NodeJS.
 /** No shell; bounded output and deadline; cancellation terminates and reaps the entire child group. */
 export const runCli: CliRunner = request => new Promise((resolve, reject) => {
   request.signal.throwIfAborted();
-  const child = spawn(request.command, request.args, {
+  const start = () => spawn(request.command, request.args, {
     cwd: request.cwd, env: request.env, shell: false, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
   });
+  // Codex's debug rollout inherits the child's umask. Restore ours before yielding.
+  const child = request.privateFiles && process.platform !== "win32" ? (() => {
+    const previous = process.umask(0o077);
+    try { return start(); } finally { process.umask(previous); }
+  })() : start();
   let stdout = "", stderr = "", lineBuffer = "", bytes = 0, failure: Error | undefined;
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const killGroup = (signal: NodeJS.Signals) => {
