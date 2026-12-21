@@ -19,7 +19,8 @@ export const reconSchema = z.object({
   entryPoints: z.array(z.string()).max(40), trustBoundaries: z.array(z.string()).max(30),
   risks: z.array(z.string()).max(12),
 });
-export const huntSchema = z.object({ findings: z.array(candidateSchema).max(12) });
+export const MAX_FINDINGS_PER_REVIEW = 12;
+export const huntSchema = z.object({ findings: z.array(candidateSchema).max(MAX_FINDINGS_PER_REVIEW) });
 /**
  * Whether a reviewed segment's defect reached the findings: "none" (no defect),
  * "reported" (in findings, or an existing candidate covers it) or "unreported"

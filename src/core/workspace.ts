@@ -262,7 +262,7 @@ export class LocalWorkspace {
     if (saved.maxScanUsd === undefined && saved.workers === 4) saved.workers = 32;
     const build = (from: z.infer<typeof settingsPatchSchema>) => {
       const provider: ProviderRef = from.provider ?? "openai";
-      const defaults: Settings = {provider, model: isCustomRef(provider) ? "" : defaultModel(provider), workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
+      const defaults: Settings = {provider, model: isCustomRef(provider) ? "" : defaultModel(provider), workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined, codexDaybreak: true};
       const merged = {...defaults, ...from};
       // Older settings had one model; it belongs to the saved provider.
       const models = {[merged.provider]: merged.model, ...merged.models};
@@ -279,7 +279,7 @@ export class LocalWorkspace {
     const fallback = build(plain);
     if (fallback.success) return fallback.data;
     // Nothing saved could be used; the defaults always can.
-    return settingsSchema.parse({provider: "openai", model: defaultModel("openai"), models: {openai: defaultModel("openai")}, workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969});
+    return settingsSchema.parse({provider: "openai", model: defaultModel("openai"), models: {openai: defaultModel("openai")}, workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969, codexDaybreak: true});
   }
   private warnedSettings = new Set<string>();
   /** Says once which saved settings were left out; the file itself is not changed until settings are next saved. */
@@ -437,7 +437,7 @@ export class LocalWorkspace {
       if (await store.isRunning(id)) throw new Error("This scan is running in another process.");
       if (report.state === "complete") throw new Error("This scan is already complete. Start a new scan to review changes.");
       if (!report.execution || report.execution.planVersion !== 2) throw new Error("This scan has no resumable checkpoint. Start a new scan.");
-      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, codexDaybreak: report.execution.codexDaybreak ?? false, steps: valid.steps ?? report.execution.steps});
+      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, codexDaybreak: report.execution.codexDaybreak ?? true, steps: valid.steps ?? report.execution.steps});
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));

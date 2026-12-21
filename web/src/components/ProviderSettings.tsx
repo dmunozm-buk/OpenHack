@@ -167,9 +167,9 @@ export function ProviderSettings({
                   <div className="settings-row">
                     <div className="settings-row-text">
                       <label className="settings-row-title" htmlFor="settings-codex-daybreak">Use Daybreak with Codex</label>
-                      <span className="settings-row-desc">Requires Daybreak access for your Codex login and a supported model. Applies to new scans and chats.</span>
+                      <span className="settings-row-desc">On by default. Requires Daybreak access for your Codex login and a supported model. Applies to new scans and chats.</span>
                     </div>
-                    <Checkbox id="settings-codex-daybreak" checked={settings.codexDaybreak === true} disabled={disabled} onCheckedChange={onDaybreak} />
+                    <Checkbox id="settings-codex-daybreak" checked={settings.codexDaybreak !== false} disabled={disabled} onCheckedChange={onDaybreak} />
                   </div>
                 )}
                 <div className="provider-row-actions">

@@ -115,7 +115,9 @@ openhack config set model gpt-6-sol
 openhack config set reasoning high
 ```
 
-If your Codex login has approved Daybreak access, enable it for new Codex scans and chats in **Settings · Provider · Codex**, or run `openhack config set codexDaybreak on`. OpenHack passes `daybreak=true` to each isolated Codex CLI request. Codex CLI 0.163.0 or later is required. The setting does not grant access; use an approved login and a supported model. Resumed scans keep their original Daybreak choice.
+Daybreak is enabled by default for new Codex scans and chats. OpenHack passes `daybreak=true` to each isolated Codex CLI request. It requires an approved Codex login, a supported model, and Codex CLI 0.163.0 or later.
+
+If your login lacks access, turn Daybreak off in **Settings · Provider · Codex**. You can also run `openhack config set codexDaybreak off`. Resumed scans keep their saved Daybreak choice.
 
 Switching the saved provider chooses its default model. A model supplied for an individual scan applies only to that scan. Resumed scans retain their original provider, model, and configuration.
 
@@ -211,6 +213,8 @@ Use `OPENHACK_HOME` or `--home DIRECTORY` to choose a different workspace. Repor
 Saved API keys are local plaintext in `credentials.json`, with owner-only file permissions where supported. They are not returned by the dashboard API or included in reports. An API key in the environment takes precedence over a saved key. Provider login tokens remain managed by the provider CLI.
 
 Source collection honors `.gitignore` and `.openhackignore`, skips symlinks and common credential/dependency/build paths, and records exclusions and incomplete coverage. Add sensitive paths to `.openhackignore` before scanning.
+
+Source scans admit up to 10,000 files, 128 MB in total, and 1 MB per file. When a limit excludes source, the report records the omissions and marks coverage incomplete. OpenHack admits manifests and higher-priority application source before tests and documentation. Larger scans may need more model requests or reach their configured spend limit.
 
 The scanner's source tools read project code without executing it. Required source excerpts and paths are sent to your chosen remote AI provider; scanning is not offline inference. OpenAI API requests use `store: false`. Provider usage and retention policies still apply. Findings are AI source reviews, not proof of a successful runtime exploit. Each confirmed finding gets a proof of concept written from the source, with placeholders for the target and credentials. OpenHack does not run it: use it only against an instance you own or are authorized to test, or run a [pentest](#pentests) to have findings proven against a running app. The local scanner does not automatically modify code or create pull requests.
 

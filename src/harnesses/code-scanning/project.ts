@@ -3,6 +3,7 @@ import { constants, type Dirent } from "node:fs";
 import { relative, resolve, extname, basename, sep, isAbsolute } from "node:path";
 import ignore, { type Ignore } from "ignore";
 import { readSnapshotBytes } from "./source-reader";
+import { sourcePriority } from "./coverage";
 
 const excludedDirs = new Set([".git", ".openhack", ".codex", ".claude", ".ssh", ".aws", ".azure", ".gnupg", "node_modules", "vendor", ".next", "dist", "build", "out", "coverage", ".venv", "venv", "__pycache__", ".cache", ".terraform"]);
 const extensions = new Set(".ts .tsx .js .jsx .mjs .cjs .py .go .rs .rb .php .java .kt .kts .cs .c .h .cpp .hpp .swift .scala .ex .exs .erl .sh .bash .zsh .sql .prisma .graphql .gql .vue .svelte .html .json .yaml .yml .toml .xml .tf .md .conf .config .ini .gradle .r .dart .lua .pl".split(" "));
@@ -14,10 +15,15 @@ export interface Project {
   root: string; files: Map<string, string>; bytes: number; skipped: number; limited: boolean; omissions: { path: string; reason: string }[]; readFiles: Set<string>;
 }
 
+export interface InventoryLimits { maxFiles: number; maxBytes: number; maxFileBytes: number }
+const defaultInventoryLimits: InventoryLimits = { maxFiles: 5000, maxBytes: 64_000_000, maxFileBytes: 256_000 };
+export const scanInventoryLimits: InventoryLimits = { maxFiles: 10_000, maxBytes: 128_000_000, maxFileBytes: 1_000_000 };
+
 // Snapshot once: model tools never reopen paths supplied by the model.
-export async function inventory(path: string, signal?: AbortSignal): Promise<Project> {
+export async function inventory(path: string, signal?: AbortSignal, limits: InventoryLimits = defaultInventoryLimits): Promise<Project> {
   const root = await realpath(resolve(path));
   const project: Project = { root, files: new Map(), bytes: 0, skipped: 0, limited: false, omissions: [], readFiles: new Set() };
+  const candidates: { full: string; name: string; index: number }[] = [];
   async function safeRead(full: string, max: number) {
     const target = await realpath(full), relativeTarget = relative(root, target);
     if (!relativeTarget || relativeTarget === ".." || relativeTarget.startsWith(`..${sep}`) || isAbsolute(relativeTarget)) throw new Error("Outside project");
@@ -74,15 +80,26 @@ export async function inventory(path: string, signal?: AbortSignal): Promise<Pro
       }
       if (entry.isDirectory()) { await walk(full, rules, depth + 1); continue; }
       if (!entry.isFile() || (!extensions.has(extname(entry.name).toLowerCase()) && !["Dockerfile", "Makefile", "Gemfile", "Procfile"].includes(basename(full)))) { project.skipped++; continue; }
-      if (project.files.size >= 5000 || project.bytes >= 64_000_000) { project.skipped++; project.limited = true; project.omissions.push({path:name,reason:"Snapshot file or byte limit"}); continue; }
-      try {
-        const source = await safeRead(full, 256_000), size = Buffer.byteLength(source);
-        if (project.bytes + size > 64_000_000) { project.skipped++; project.limited = true; project.omissions.push({path:name,reason:"Snapshot file or byte limit"}); continue; }
-        project.files.set(name, source); project.bytes += size;
-      } catch (error) { signal?.throwIfAborted(); project.skipped++; project.limited = true; project.omissions.push({path:name,reason:error instanceof Error && ["Outside project", "File too large or not regular", "File exceeds source size limit", "Source changed while being read", "Binary source", "Source is not valid UTF-8"].includes(error.message) ? error.message : "Unreadable source"}); }
+      candidates.push({ full, name, index: candidates.length });
     }
   }
   await walk(root, []);
+  const selected: { name: string; index: number; source: string }[] = [];
+  candidates.sort((a, b) => sourcePriority(a.name) - sourcePriority(b.name) || a.name.localeCompare(b.name));
+  for (const { full, name, index } of candidates) {
+    signal?.throwIfAborted();
+    if (selected.length >= limits.maxFiles || project.bytes >= limits.maxBytes) {
+      project.skipped++; project.limited = true; project.omissions.push({path:name,reason:"Snapshot file or byte limit"}); continue;
+    }
+    try {
+      const source = await safeRead(full, limits.maxFileBytes), size = Buffer.byteLength(source);
+      if (project.bytes + size > limits.maxBytes) { project.skipped++; project.limited = true; project.omissions.push({path:name,reason:"Snapshot file or byte limit"}); continue; }
+      selected.push({ name, index, source }); project.bytes += size;
+    } catch (error) { signal?.throwIfAborted(); project.skipped++; project.limited = true; project.omissions.push({path:name,reason:error instanceof Error && ["Outside project", "File too large or not regular", "File exceeds source size limit", "Source changed while being read", "Binary source", "Source is not valid UTF-8"].includes(error.message) ? error.message : "Unreadable source"}); }
+  }
+  // Keep the old traversal order in the snapshot so unchanged checkpoints retain their source hash.
+  selected.sort((a, b) => a.index - b.index);
+  for (const { name, source } of selected) project.files.set(name, source);
   return project;
 }
 

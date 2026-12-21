@@ -1,14 +1,86 @@
 import { reviewed, withReviews } from "./review-fixture";
 import { test, expect } from "bun:test";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { inventory } from "../../../src/harnesses/code-scanning/project";
+import { inventory, scanInventoryLimits } from "../../../src/harnesses/code-scanning/project";
 import { planSource, coverageSummary } from "../../../src/harnesses/code-scanning/coverage";
 import { canonicalizeEvidence, confirmationGap, newReport, scan } from "../../../src/harnesses/code-scanning/scanner";
+import { MAX_FINDINGS_PER_REVIEW } from "../../../src/harnesses/code-scanning/types";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import { OpenAIClient, type AgentClient, type AgentOptions } from "../../../src/harnesses/code-scanning/openai";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
+
+test("inventory admits high-priority source before lower-priority files without changing snapshot order", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openhack-priority-"));
+  try {
+    await mkdir(join(root, "a-docs"));
+    await mkdir(join(root, "z-app", "api"), { recursive: true });
+    await writeFile(join(root, "a-docs", "guide.md"), "Documentation");
+    await writeFile(join(root, "package.json"), '{"name":"priority-fixture"}');
+    await writeFile(join(root, "z-app", "api", "route.ts"), "export const GET = () => true;");
+    const full = await inventory(root);
+    expect([...full.files.keys()]).toEqual(["a-docs/guide.md", "package.json", "z-app/api/route.ts"]);
+    const limited = await inventory(root, undefined, { maxFiles: 2, maxBytes: 1000, maxFileBytes: 1000 });
+    expect([...limited.files.keys()]).toEqual(["package.json", "z-app/api/route.ts"]);
+    expect(limited.omissions).toEqual([{ path: "a-docs/guide.md", reason: "Snapshot file or byte limit" }]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("scan inventory includes files above the default cap and plans their lines exactly", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openhack-large-source-"));
+  try {
+    const source = "const value = true;\n".repeat(18_000);
+    await writeFile(join(root, "large.ts"), source);
+    expect((await inventory(root)).files.has("large.ts")).toBe(false);
+    const project = await inventory(root, undefined, scanInventoryLimits);
+    expect(project.files.get("large.ts")).toBe(source);
+    const segments = planSource(project).flat();
+    expect(segments.length).toBeGreaterThan(1);
+    expect(segments[0]!.from).toBe(0);
+    expect(segments.at(-1)!.to).toBe(source.length);
+    for (let index = 0; index < segments.length; index++) {
+      const segment = segments[index]!;
+      if (index) expect(segment.from).toBe(segments[index - 1]!.to);
+      expect(segment.start).toBe(source.slice(0, segment.from).split("\n").length);
+      expect(segment.end).toBe(source.slice(0, segment.to).split("\n").length);
+    }
+    const report = newReport(root, "test");
+    const client: AgentClient = { async run<T>(options: AgentOptions<T>) {
+      return options.schema.parse(withReviews(options.name === "Recon" ? recon : { findings: [] }, options.prompt));
+    } };
+    await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 2, workers: 4, signal: AbortSignal.timeout(10_000), onChange() {} });
+    expect(report.state).toBe("complete");
+    expect(report.inventory.files).toBe(1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 12_000);
+
+test("a saturated research result gets one focused pass for additional findings", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openhack-saturated-"));
+  try {
+    const lines = Array.from({ length: MAX_FINDINGS_PER_REVIEW + 1 }, (_, index) => `const value${index} = true;`);
+    await writeFile(join(root, "app.ts"), lines.join("\n"));
+    const candidate = (index: number) => ({ title: `Finding ${index}`, severity: "medium" as const, cwe: "CWE-200", file: "app.ts", line: index + 1, endLine: index + 1,
+      summary: "Fixture", evidence: lines[index]!, dataFlow: "Fixture", impact: "Fixture", remediation: "Fixture" });
+    const report = newReport(root, "test");
+    const client: AgentClient = { async run<T>(options: AgentOptions<T>) {
+      await options.beforeRequest?.(); options.onFinish?.("completed");
+      if (options.name === "Recon") return options.schema.parse(recon);
+      if (["Advocacy", "Validation", "Judgment"].includes(options.name)) return options.schema.parse({ verdict: "rejected", severity: "medium", reason: "Fixture" });
+      expect(options.steps).toBe(2);
+      const findings = options.name === "Access & identity" ? lines.slice(0, MAX_FINDINGS_PER_REVIEW).map((_, index) => candidate(index))
+        : options.name.startsWith("Recover ") ? [candidate(MAX_FINDINGS_PER_REVIEW)] : [];
+      return options.schema.parse({ findings, reviews: reviewed(options.prompt).map(item => ({ ...item, defect: findings.length ? "reported" : "none" })) });
+    } };
+    await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 2, workers: 4, signal: AbortSignal.timeout(5000), onChange() {} });
+    expect(report.state).toBe("complete");
+    expect(report.findings).toHaveLength(MAX_FINDINGS_PER_REVIEW + 1);
+    const recovery = report.execution!.tasks.filter(task => task.recoveryOf);
+    expect(recovery).toHaveLength(1);
+    expect(recovery[0]!.instruction).toContain("candidate output limit");
+    expect(report.execution!.tasks.find(task => task.id === recovery[0]!.recoveryOf)?.recovered).toBe(true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test("confirmation requires actionable severity consensus", () => {
   const verdict = (severity: "critical" | "high" | "medium" | "low", value: "validated" | "rejected" | "uncertain" = "validated") => ({verdict:value, severity, reason:"Fixture"});

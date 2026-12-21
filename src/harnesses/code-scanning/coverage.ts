@@ -23,13 +23,15 @@ export function planSource(project: Project): SourceSegment[][] {
   let batch: SourceSegment[] = [], size = 0;
   for (const path of orderedPaths(project)) {
     const source = project.files.get(path)!;
-    let from = 0;
+    let from = 0, line = 1;
     do {
       let to = Math.min(source.length, from + 16000);
       if (to < source.length) { const newline = source.lastIndexOf("\n", to); if (newline > from + 8000) to = newline + 1; }
-      const segment = { path, from, to, start: source.slice(0, from).split("\n").length, end: source.slice(0, to).split("\n").length };
+      let end = line;
+      for (let index = from; index < to; index++) if (source.charCodeAt(index) === 10) end++;
+      const segment = { path, from, to, start: line, end };
       if (batch.length && (size + to - from > MAX_BATCH_CHARS || batch.length >= MAX_BATCH_SEGMENTS)) { batches.push(batch); batch = []; size = 0; }
-      batch.push(segment); size += to - from; from = to;
+      batch.push(segment); size += to - from; from = to; line = end;
     } while (from < source.length);
   }
   if (batch.length) batches.push(batch);

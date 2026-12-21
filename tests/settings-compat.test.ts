@@ -32,6 +32,7 @@ test("settings from the early build with one custom provider still load, with it
     expect(settings.models).toEqual({ [ref]: "team-model", openai: "gpt-5-mini" });
     expect(settings.customEndpoints).toEqual([{ id: LEGACY_CUSTOM_ID, name: "Team endpoint", baseUrl: "https://llm.example.com/v1", api: "chat_completions", auth: "bearer", header: "" }]);
     expect(settings.workers).toBe(8);
+    expect(settings.codexDaybreak).toBe(true);
     expect(warn).not.toHaveBeenCalled();
     const credentials = await readCredentials(directory);
     expect(credentials[ref]).toBe("sk-team-key");

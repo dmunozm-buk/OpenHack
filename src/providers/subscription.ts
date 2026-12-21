@@ -219,7 +219,7 @@ abstract class SubscriptionClient implements AgentClient {
 export class CodexClient extends SubscriptionClient {
   constructor(model: string, reasoning?: ReasoningEffort, options: SubscriptionOptions & {daybreak?: boolean} = {}) {
     super(model, reasoning, options);
-    this.daybreak = options.daybreak === true;
+    this.daybreak = options.daybreak !== false;
     if (reasoning && !["low", "medium", "high", "xhigh"].includes(reasoning)) throw new Error("Codex reasoning must be low, medium, high, or xhigh.");
   }
   private readonly daybreak: boolean;

@@ -96,12 +96,17 @@ test("CLI provider defaults use Opus 4.8 and GPT-6-Sol in new scans and settings
 test("Codex Daybreak setting is saved with a scan and restored on resume", async () => {
   const {home, project, create, captured} = await fixture();
   const workspace = create();
-  await workspace.updateSettings({provider: "codex", codexDaybreak: true});
+  expect((await workspace.getSettings()).codexDaybreak).toBe(true);
+  await workspace.updateSettings({provider: "codex"});
   const started = await workspace.startScan({path: project});
   expect(started.execution?.codexDaybreak).toBe(true);
   expect(captured[0]?.codexDaybreak).toBe(true);
   await workspace.waitForScan(started.id);
   await workspace.updateSettings({codexDaybreak: false});
+  const disabled = await workspace.startScan({path: project});
+  expect(disabled.execution?.codexDaybreak).toBe(false);
+  expect(captured.at(-1)?.codexDaybreak).toBe(false);
+  await workspace.waitForScan(disabled.id);
   const saved = newReport(project, "gpt-6-sol");
   saved.provider = "codex";
   initializeExecution(saved, {steps: 4, codexDaybreak: true});
@@ -110,6 +115,14 @@ test("Codex Daybreak setting is saved with a scan and restored on resume", async
   await workspace.resumeScan(saved.id);
   expect(captured.at(-1)?.codexDaybreak).toBe(true);
   await workspace.waitForScan(saved.id);
+  const legacy = newReport(project, "gpt-6-sol");
+  legacy.provider = "codex";
+  initializeExecution(legacy, {steps: 4});
+  legacy.state = "cancelled";
+  await new Store(project, home).save(legacy);
+  await workspace.resumeScan(legacy.id);
+  expect(captured.at(-1)?.codexDaybreak).toBe(true);
+  await workspace.waitForScan(legacy.id);
   expect((await workspace.getSettings()).codexDaybreak).toBe(false);
 });
 

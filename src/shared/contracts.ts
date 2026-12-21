@@ -19,7 +19,7 @@ export const settingsSchema = z.object({
   maxScanUsd: z.number().min(1).max(1000).optional(),
   steps: z.number().int().min(1).max(30),
   reasoning: z.enum(reasoningEfforts).optional(),
-  /** Opt in to Daybreak for Codex CLI requests. Only approved accounts can use it. */
+  /** Daybreak is on by default for Codex CLI requests. Only approved accounts can use it. */
   codexDaybreak: z.boolean().optional(),
   context: z.string().max(12000),
   /** Limits a new pentest starts with; each pentest can change its own. Unset fields use the engine's defaults. */
