@@ -137,6 +137,33 @@ test("primary imports do not consume related-source excerpt slots", async () => 
   }
 });
 
+test("Ruby reviews receive related source around a late constant definition", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openhack-ruby-context-"));
+  try {
+    await mkdir(join(root, "app", "controllers"), {recursive: true});
+    await mkdir(join(root, "app", "services"), {recursive: true});
+    await writeFile(join(root, "app", "controllers", "a_entry_controller.rb"),
+      "class AEntryController\n  ZCharge.call\nend");
+    for (let i = 0; i < 5; i++) await writeFile(join(root, "app", "controllers", `filler_${i}_controller.rb`),
+      `class Filler${i}Controller; end`);
+    const padding = Array.from({length: 79}, (_, i) => `# padding ${i}`).join("\n");
+    await writeFile(join(root, "app", "services", "z_charge.rb"), `${padding}\nclass ZCharge\n  def self.call; end\nend`);
+
+    const prompts: string[] = [];
+    const client: AgentClient = { async run<T>(options: AgentOptions<T>) {
+      if (options.name !== "Recon" && options.prompt.includes("SOURCE app/controllers/a_entry_controller.rb · lines")) prompts.push(options.prompt);
+      return options.schema.parse(withReviews(options.name === "Recon" ? recon : {findings: []}, options.prompt));
+    }};
+    const report = newReport(root, "test");
+    await scan({report, store: new Store(root, join(root, ".openhack")), client, steps: 2, signal: AbortSignal.timeout(5000), onChange() {}});
+    expect(report.state).toBe("complete");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("RELATED TO app/controllers/a_entry_controller.rb: references app/services/z_charge.rb (near line 80)");
+    expect(prompts[0]).toContain("80: class ZCharge");
+    expect(prompts[0]).not.toContain("SOURCE app/services/z_charge.rb · lines");
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
 test("large repository includes manifests and assigns every source byte, including late files", async () => {
   const root = await mkdtemp(join(tmpdir(), "openhack-coverage-"));
   try {

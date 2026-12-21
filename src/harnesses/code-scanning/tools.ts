@@ -28,7 +28,7 @@ function tool(name: ScanToolName, description: string) {
 }
 /** The only source-navigation capabilities exposed by scanner providers. */
 export const scanTools = [
-  tool("graph_neighbors", "Page through static imports and callers of a source file, with route-handler leads. Verify leads in source."),
+  tool("graph_neighbors", "Page through static source relations and callers, with route-handler leads. Verify leads in source."),
   tool("list_files", "List source snapshot paths, 150 per page. Use empty contains for all."),
   tool("read_file", "Read up to 160 lines from an exact relative path, starting at a 1-based line."),
   tool("search", "Search a literal case-insensitive string. Empty pathContains searches all files."),

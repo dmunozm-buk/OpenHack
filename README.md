@@ -216,6 +216,8 @@ Source collection honors `.gitignore` and `.openhackignore`, skips symlinks and 
 
 Source scans admit up to 10,000 files, 128 MB in total, and 1 MB per file. When a limit excludes source, the report records the omissions and marks coverage incomplete. OpenHack admits manifests and higher-priority application source before tests and documentation. Larger scans may need more model requests or reach their configured spend limit.
 
+The static source graph links local Ruby requires and conventional Rails constants, including inheritance and concerns. Reviewers see bounded excerpts near related definitions and callers. Dynamic dispatch, custom autoload rules, and Rails route expansion may need manual source searches. Graph links are navigation hints, not proof of runtime reachability.
+
 The scanner's source tools read project code without executing it. Required source excerpts and paths are sent to your chosen remote AI provider; scanning is not offline inference. OpenAI API requests use `store: false`. Provider usage and retention policies still apply. Findings are AI source reviews, not proof of a successful runtime exploit. Each confirmed finding gets a proof of concept written from the source, with placeholders for the target and credentials. OpenHack does not run it: use it only against an instance you own or are authorized to test, or run a [pentest](#pentests) to have findings proven against a running app. The local scanner does not automatically modify code or create pull requests.
 
 ## Updating
